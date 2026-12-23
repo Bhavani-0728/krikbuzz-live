@@ -1,0 +1,58 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #f4f1e9;
+  --color-ink: #101d26;
+  --color-surface-dark: #101d26;
+  --color-surface-dark-muted: #1b2c38;
+  --color-ink-muted: #68747a;
+  --color-pitch: #176b55;
+  --color-pitch-hover: #125644;
+  --color-lime-accent: #b8d96b;
+  --color-amber-highlight: #d99a45;
+  --color-border-subtle: #e3e0d7;
+  --color-card: #ffffff;
+
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, sans-serif;
+
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+
+  --shadow-card: 0 1px 2px rgba(16, 29, 38, 0.04), 0 1px 3px rgba(16, 29, 38, 0.03);
+  --shadow-elevated: 0 4px 12px rgba(16, 29, 38, 0.07);
+}
+
+:root {
+  color-scheme: light;
+  --bg-primary: #f4f1e9;
+  --text-primary: #101d26;
+  --surface-dark: #101d26;
+  --text-secondary: #68747a;
+  --brand-green: #176b55;
+  --accent-lime: #b8d96b;
+  --highlight-amber: #d99a45;
+  --border-color: #e3e0d7;
+  --card-bg: #ffffff;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    overflow-x: hidden;
+  }
+
+  * {
+    border-color: var(--border-color);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
