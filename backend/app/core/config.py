@@ -15,11 +15,16 @@ class Settings(BaseSettings):
 
     environment: str = "development"
     app_name: str = "Krikbuzz Live API"
-    app_version: str = "0.1.0"
+    app_version: str = "0.2.0"
     api_prefix: str = "/api"
 
     database_url: str = "postgresql+psycopg://krikbuzz:krikbuzz_dev@localhost:5432/krikbuzz"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+
+    # Authentication / JWT settings (must be set via environment variable)
+    jwt_secret_key: str = ""
+    jwt_algorithm: str = "HS256"
+    jwt_access_token_expire_minutes: int = 60
 
     @field_validator("api_prefix")
     @classmethod
@@ -28,6 +33,15 @@ class Settings(BaseSettings):
         if not prefix.startswith("/"):
             prefix = f"/{prefix}"
         return prefix.rstrip("/") or "/api"
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, value: str) -> str:
+        allowed = {"HS256", "HS384", "HS512"}
+        algo = value.strip().upper()
+        if algo not in allowed:
+            raise ValueError(f"Unsupported JWT algorithm: {value}")
+        return algo
 
     @property
     def cors_origin_list(self) -> list[str]:
