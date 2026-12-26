@@ -24,6 +24,7 @@ from app.core.database import SessionLocal
 from app.models.ball import Ball
 from app.models.match import Match, MatchStatus
 from app.services.event_hub import MatchEventHub, event_hub
+from app.services.predictions import score_completed_over
 from app.services.scoring import ball_to_payload, is_delivery_legal
 
 logger = logging.getLogger(__name__)
@@ -379,6 +380,8 @@ def generate_and_persist_next_ball(
         )
         db.add(ball)
 
+        ball_innings = match.current_innings
+
         # Advance match state machine strictly from updated innings totals
         new_legal_balls = legal_balls_so_far + (1 if is_legal else 0)
         new_wickets = wickets_so_far + (1 if outcome.is_wicket else 0)
@@ -402,7 +405,22 @@ def generate_and_persist_next_ball(
 
         # Flush retrieves the generated ball.id via RETURNING without a separate refresh query.
         db.flush()
+
+        # Automatically score predictions inside the same transaction when an over completes.
+        scored_event: dict[str, Any] | None = None
+        if is_legal and new_legal_balls > 0 and new_legal_balls % 6 == 0:
+            scored_event = score_completed_over(
+                db=db,
+                match_id=match_id,
+                cycle=cycle,
+                innings=ball_innings,
+                over_number=over_number,
+                cycle_start_seq=cycle_start_seq,
+            )
+
         payload = ball_to_payload(ball)
+        if scored_event is not None:
+            payload["_scored_event"] = scored_event
         db.commit()
         return payload
 
@@ -425,14 +443,17 @@ class MatchSimulatorManager:
         return task is not None and not task.done()
 
     async def step_once(self, match_id: str) -> dict[str, Any] | None:
-        """Persist exactly one delivery and broadcast it immediately."""
+        """Persist exactly one delivery and broadcast it (plus any scored-over event)."""
         payload = await asyncio.to_thread(
             generate_and_persist_next_ball,
             self._session_factory,
             match_id,
         )
         if payload is not None:
+            scored_event = payload.pop("_scored_event", None)
             await self._hub.publish(match_id, payload)
+            if scored_event is not None:
+                await self._hub.publish(match_id, scored_event)
         return payload
 
     async def start(self, match_id: str, interval_seconds: float = 2.5) -> bool:

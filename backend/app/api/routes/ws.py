@@ -78,8 +78,9 @@ async def match_websocket(
                 await websocket.send_json({"type": "ping", "last_seq": last_sent_seq})
                 continue
 
-            event_seq = int(event.get("seq", 0))
-            if event.get("type") == "ball":
+            event_type = event.get("type")
+            if event_type == "ball":
+                event_seq = int(event.get("seq", 0))
                 if event_seq <= last_sent_seq:
                     continue
                 last_sent_seq = event_seq

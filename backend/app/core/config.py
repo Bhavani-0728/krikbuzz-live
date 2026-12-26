@@ -30,6 +30,10 @@ class Settings(BaseSettings):
     enable_demo_simulator: bool = True
     demo_ball_interval_seconds: float = 2.5
 
+    # Optional AI moderation provider (read strictly from env; never hardcoded)
+    gemini_api_key: str = ""
+    gemini_moderation_model: str = "gemini-2.0-flash"
+
     @field_validator("api_prefix")
     @classmethod
     def validate_api_prefix(cls, value: str) -> str:
