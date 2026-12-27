@@ -370,3 +370,38 @@ def test_aggregate_simulator_state_matches_scoring_engine(db_bundle) -> None:
     for key, nums in by_over.items():
         assert nums == list(range(1, len(nums) + 1)), f"Invalid ball_number sequence for {key}: {nums}"
 
+
+def test_cycle_rollover_emits_match_reset_before_new_ball(db_bundle) -> None:
+    """When a COMPLETED match rolls into a new cycle, match_reset must be broadcast before ball 1."""
+    _, factory = db_bundle
+    hub = MatchEventHub()
+    manager = MatchSimulatorManager(session_factory=factory, hub=hub)
+
+    with factory() as db:
+        m = db.get(Match, "demo")
+        assert m is not None
+        m.status = MatchStatus.COMPLETED.value
+        m.current_innings = 2
+        m.target = 150
+        m.metadata_json = {"cycle": 1, "cycle_start_seq": 1}
+        db.commit()
+
+    async def _run():
+        sub = await hub.subscribe("demo")
+        payload = await manager.step_once("demo")
+        assert payload is not None
+        first_event = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+        second_event = await asyncio.wait_for(sub.queue.get(), timeout=1.0)
+        await hub.unsubscribe(sub)
+        return first_event, second_event
+
+    first_event, second_event = asyncio.run(_run())
+    assert first_event["type"] == "match_reset"
+    assert first_event["cycle"] == 2
+    assert first_event["cycle_start_seq"] == 1
+    assert first_event["current_innings"] == 1
+    assert second_event["type"] == "ball"
+    assert second_event["innings"] == 1
+    assert second_event["seq"] == 1
+
+

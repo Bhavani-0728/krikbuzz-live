@@ -29,9 +29,12 @@ logger = logging.getLogger(__name__)
 
 def _build_commentary_prompt(ball_payload: dict[str, Any], score_context: dict[str, Any] | None = None) -> str:
     """Build a tightly grounded prompt using ONLY persisted delivery facts."""
+    over_number = int(ball_payload.get("over_number", 0))
+    ball_number = int(ball_payload.get("ball_number", 1))
     facts = {
         "innings": ball_payload.get("innings"),
-        "over": f"{int(ball_payload.get('over_number', 0))}.{int(ball_payload.get('ball_number', 1))}",
+        "over_display": f"{over_number}.{ball_number}",
+        "current_over_number": over_number + 1,
         "batter": ball_payload.get("batter") or "Batter",
         "bowler": ball_payload.get("bowler") or "Bowler",
         "runs_off_bat": ball_payload.get("runs", 0),
@@ -47,15 +50,31 @@ def _build_commentary_prompt(ball_payload: dict[str, Any], score_context: dict[s
 
     return (
         "You are a professional live cricket commentator. "
-        "Write exactly ONE concise, natural, vivid sentence of commentary for this single delivery. "
+        "Write exactly ONE complete, concise, natural sentence of commentary for this single delivery. "
         "Strict rules:\n"
         "- Use ONLY the facts provided in the JSON below.\n"
+        "- Refer to the over using current_over_number if mentioning the over number.\n"
         "- Do NOT invent player statistics, match history, venue details, fielding positions not implied, "
         "or future events.\n"
+        "- End cleanly with a period, exclamation mark, or question mark.\n"
         "- Vary phrasing naturally; avoid robotic templates.\n"
         "- Output plain text only (no quotes, no markdown, no emojis).\n\n"
         f"Delivery facts:\n{json.dumps(facts)}"
     )
+
+
+def is_valid_commentary(text: str, finish_reason: str | None = None) -> bool:
+    """Reject empty, truncated, or obviously incomplete AI commentary strings."""
+    if finish_reason == "MAX_TOKENS":
+        return False
+    cleaned = text.strip()
+    if len(cleaned) < 18:
+        return False
+    if len(cleaned.split()) < 4:
+        return False
+    if cleaned[-1] not in ".!?":
+        return False
+    return True
 
 
 async def call_gemini_commentary(
@@ -64,30 +83,38 @@ async def call_gemini_commentary(
     model: str,
     score_context: dict[str, Any] | None = None,
 ) -> str | None:
-    """Request one concise commentary sentence from Gemini. Returns None on failure."""
+    """Request one concise, complete commentary sentence from Gemini. Returns None on failure."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
     prompt = _build_commentary_prompt(ball_payload, score_context)
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {"temperature": 0.65, "maxOutputTokens": 60},
+        "generationConfig": {
+            "temperature": 0.65,
+            "maxOutputTokens": 256,
+        },
     }
     try:
-        async with httpx.AsyncClient(timeout=6.0) as client:
+        async with httpx.AsyncClient(timeout=8.0) as client:
             resp = await client.post(url, params={"key": api_key}, json=payload)
             resp.raise_for_status()
             data = resp.json()
-            text = (
-                data.get("candidates", [{}])[0]
-                .get("content", {})
-                .get("parts", [{}])[0]
-                .get("text", "")
-                .strip()
-            )
-            if not text:
+            candidate = (data.get("candidates") or [{}])[0]
+            finish_reason = candidate.get("finishReason")
+            parts = (candidate.get("content") or {}).get("parts") or []
+            raw_text = " ".join(
+                str(p.get("text", "")) for p in parts if not p.get("thought")
+            ).strip()
+            cleaned = " ".join(raw_text.replace('"', "").split())[:240]
+            if not is_valid_commentary(cleaned, finish_reason=finish_reason):
+                logger.warning(
+                    "Rejected incomplete AI commentary for match='%s' seq=%s (finish_reason=%s): %r",
+                    ball_payload.get("match_id"),
+                    ball_payload.get("seq"),
+                    finish_reason,
+                    cleaned[:80],
+                )
                 return None
-            # Keep commentary single-line and bounded.
-            cleaned = " ".join(text.replace('"', "").split())
-            return cleaned[:240] if cleaned else None
+            return cleaned
     except Exception:
         logger.warning(
             "AI commentary generation failed for match='%s' seq=%s; keeping fallback commentary.",

@@ -1,4 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
+import { Sparkles, User } from "lucide-react";
 import { NavLink, Outlet } from "react-router-dom";
 import { fetchHealth } from "../../lib/api";
 import { cn } from "../../lib/cn";
@@ -88,9 +89,47 @@ export function AppShell() {
       </aside>
 
       {/* Mobile & Tablet Top Bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-b border-border-subtle bg-card/95 px-4 backdrop-blur-sm lg:hidden">
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border-subtle bg-card/95 px-3 backdrop-blur-sm sm:px-4 lg:hidden">
         <BrandMark />
-        <LiveIndicator label={apiOnline ? "API OK" : "Offline"} active={apiOnline} />
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <LiveIndicator
+            label={apiOnline ? "API OK" : "Offline"}
+            active={apiOnline}
+            className="hidden sm:inline-flex"
+          />
+          <NavLink
+            to="/ask"
+            aria-label="Ask the Match"
+            title="Ask the Match"
+            className={({ isActive }) =>
+              cn(
+                "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pitch",
+                isActive
+                  ? "border-pitch/30 bg-pitch/10 text-pitch"
+                  : "border-border-subtle bg-canvas text-ink-muted hover:text-ink",
+              )
+            }
+          >
+            <Sparkles className="h-4 w-4" aria-hidden="true" />
+          </NavLink>
+          <NavLink
+            to="/profile"
+            aria-label="Profile & Auth"
+            title="Profile & Auth"
+            className={({ isActive }) =>
+              cn(
+                "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
+                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-pitch",
+                isActive
+                  ? "border-pitch/30 bg-pitch/10 text-pitch"
+                  : "border-border-subtle bg-canvas text-ink-muted hover:text-ink",
+              )
+            }
+          >
+            <User className="h-4 w-4" aria-hidden="true" />
+          </NavLink>
+        </div>
       </header>
 
       {/* Main Content Area */}

@@ -257,8 +257,19 @@ def answer_question_from_context(question: str, ctx: MatchContext) -> tuple[str,
     if re.search(r"\b(run\s+rate|crr|scoring\s+rate)\b", q):
         if not has_balls:
             return ("No deliveries have been recorded yet, so the run rate is 0.00.", True)
+        active_team = ctx.batting_team or (ctx.team_a if ctx.current_innings == 1 else ctx.team_b)
+        if ctx.current_innings == 2 and s["innings"]["1"]["legal_balls"] > 0:
+            inn1 = s["innings"]["1"]
+            return (
+                f"The current run rate for {active_team} (innings 2) is {s['run_rate']:.2f} "
+                f"runs per over ({s['total_runs']}/{s['wickets']} in {s['overs']} overs). "
+                f"{ctx.team_a} finished innings 1 at {inn1['total_runs']}/{inn1['wickets']} "
+                f"in {inn1['overs']} overs (run rate {inn1['run_rate']:.2f}).",
+                True,
+            )
         return (
-            f"The current run rate is {s['run_rate']:.2f} runs per over "
+            f"The current run rate for {active_team} (innings {ctx.current_innings}) is "
+            f"{s['run_rate']:.2f} runs per over "
             f"({s['total_runs']}/{s['wickets']} in {s['overs']} overs).",
             True,
         )
@@ -409,6 +420,12 @@ async def answer_match_question(db: Session, match: Match, question: str) -> dic
     if _UNRELATED_PATTERNS.search(cleaned):
         return {"answer": UNAVAILABLE_MSG, "source": "guardrail"}
 
+    # Answer numeric/factual match questions deterministically from PostgreSQL
+    # so the LLM never miscalculates or picks the wrong innings' value.
+    deterministic_answer, supported = answer_question_from_context(cleaned, ctx)
+    if supported:
+        return {"answer": deterministic_answer, "source": "database"}
+
     settings = get_settings()
     if settings.gemini_api_key:
         ai_answer = await _call_gemini_grounded_qa(
@@ -420,5 +437,4 @@ async def answer_match_question(db: Session, match: Match, question: str) -> dic
         if ai_answer:
             return {"answer": ai_answer, "source": "ai"}
 
-    fallback_answer, _supported = answer_question_from_context(cleaned, ctx)
-    return {"answer": fallback_answer, "source": "database"}
+    return {"answer": deterministic_answer, "source": "database"}

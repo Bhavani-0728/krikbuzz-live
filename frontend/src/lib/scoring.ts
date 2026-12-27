@@ -75,10 +75,24 @@ function groupByOver(balls: BallEvent[], innings: number): OverSummary[] {
 }
 
 export function deriveLiveScore(match: MatchInfo | null, allBalls: BallEvent[]): DerivedScore {
-  const cycleStartSeq =
+  const metaCycleStart =
     typeof match?.metadata?.cycle_start_seq === "number" ? match.metadata.cycle_start_seq : 1;
 
   const sorted = [...allBalls].sort((a, b) => a.seq - b.seq);
+  let cycleStartSeq = metaCycleStart;
+
+  // Defensive guard: if a newer cycle started (innings 2 -> innings 1) before match
+  // metadata refreshed, slice from the latest transition so stale balls never mix in.
+  for (let i = sorted.length - 1; i > 0; i -= 1) {
+    const curr = sorted[i];
+    const prev = sorted[i - 1];
+    if (curr.seq <= metaCycleStart) break;
+    if (prev.innings === 2 && curr.innings === 1) {
+      cycleStartSeq = curr.seq;
+      break;
+    }
+  }
+
   const cycleBalls = sorted.filter((b) => b.seq >= cycleStartSeq);
   const lastBall = cycleBalls.length > 0 ? cycleBalls[cycleBalls.length - 1] : null;
 

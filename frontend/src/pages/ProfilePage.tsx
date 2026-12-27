@@ -39,6 +39,15 @@ export function ProfilePage() {
     }
   };
 
+  const handleLogout = () => {
+    logout();
+    setMode("login");
+    setName("");
+    setEmail("");
+    setPassword("");
+    setError(null);
+  };
+
   return (
     <div className="space-y-6 max-w-xl">
       <div>
@@ -68,7 +77,7 @@ export function ProfilePage() {
             <p className="text-xs text-ink-muted">
               You can now post in Fan Zone chat{user.role === "FAN" ? " and predict overs" : ""}.
             </p>
-            <Button variant="secondary" size="sm" onClick={logout}>
+            <Button variant="secondary" size="sm" onClick={handleLogout}>
               <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
               Sign Out
             </Button>

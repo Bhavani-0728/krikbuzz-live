@@ -410,3 +410,114 @@ def test_ask_the_match_ai_failure_falls_back_to_database_answer(
     )
     assert res.status_code == 200
     assert "11/1" in res.json()["answer"]
+
+
+def test_is_valid_commentary_rejects_truncated_and_empty() -> None:
+    # Truncated / incomplete fragments observed in live E2E
+    assert ai_commentary.is_valid_commentary("") is False
+    assert ai_commentary.is_valid_commentary("   ") is False
+    assert ai_commentary.is_valid_commentary("J") is False
+    assert ai_commentary.is_valid_commentary("R. Fernando ste") is False
+    assert ai_commentary.is_valid_commentary("P. Das ste") is False
+    assert ai_commentary.is_valid_commentary("T. Khan bowls") is False
+    assert (
+        ai_commentary.is_valid_commentary(
+            "Walsh strikes straight away in the over and removes Mehta.",
+            finish_reason="MAX_TOKENS",
+        )
+        is False
+    )
+    # Valid complete commentary
+    assert (
+        ai_commentary.is_valid_commentary(
+            "Walsh strikes straight away in the over and removes Mehta.",
+            finish_reason="STOP",
+        )
+        is True
+    )
+    assert (
+        ai_commentary.is_valid_commentary(
+            "What a magnificent strike over mid-wicket for six!",
+            finish_reason="STOP",
+        )
+        is True
+    )
+
+
+def test_ask_the_match_run_rate_deterministic_for_both_innings(
+    monkeypatch: pytest.MonkeyPatch, db_bundle, test_env
+) -> None:
+    """Ensure CRR is computed deterministically from DB for innings 1 and 2, never guessed by LLM."""
+    _, factory = db_bundle
+    client, _, _ = _make_client(monkeypatch, factory, test_env)
+
+    # Even if GEMINI_API_KEY is set and Gemini would return a wrong number (6.0),
+    # numeric run rate questions must use deterministic DB calculation.
+    monkeypatch.setenv("GEMINI_API_KEY", "fake-key-for-unit-test")
+    get_settings.cache_clear()
+
+    async def wrong_llm(*args, **kwargs):
+        return "The current run rate is 6.0."
+
+    monkeypatch.setattr(match_qa, "_call_gemini_grounded_qa", wrong_llm)
+
+    alice_hdr = _login(client, "alice@test.com", "AlicePass123!")
+
+    # Innings 1 currently has 11 runs in 3 legal balls -> CRR = 22.00
+    r1 = client.post(
+        "/api/matches/demo/ask",
+        json={"question": "What is the current run rate?"},
+        headers=alice_hdr,
+    )
+    assert r1.status_code == 200
+    assert "22.00" in r1.json()["answer"]
+    assert "Emerald XI" in r1.json()["answer"]
+
+    # Transition to innings 2 with completed innings 1 (24 runs in 6 legal balls = 24.00)
+    # and active innings 2 (12 runs in 9 legal balls = 8.00)
+    with factory() as db:
+        m = db.get(Match, "demo")
+        assert m is not None
+        # Add 3 more legal balls in innings 1 totaling 13 runs (inn1 total = 24 in 1.0 ov)
+        db.add_all(
+            [
+                Ball(match_id="demo", innings=1, over_number=0, ball_number=5, seq=5, batter="A. Nair", bowler="B. Walsh", runs=4, extras=0, total_runs=4, is_legal=True),
+                Ball(match_id="demo", innings=1, over_number=0, ball_number=6, seq=6, batter="A. Nair", bowler="B. Walsh", runs=6, extras=0, total_runs=6, is_legal=True),
+                Ball(match_id="demo", innings=1, over_number=0, ball_number=7, seq=7, batter="A. Nair", bowler="B. Walsh", runs=3, extras=0, total_runs=3, is_legal=True),
+            ]
+        )
+        # Add 9 legal balls in innings 2 totaling 12 runs (12 / 1.5 = 8.00)
+        for idx in range(9):
+            db.add(
+                Ball(
+                    match_id="demo",
+                    innings=2,
+                    over_number=idx // 6,
+                    ball_number=(idx % 6) + 1,
+                    seq=8 + idx,
+                    batter="D. Cole",
+                    bowler="T. Khan",
+                    runs=4 if idx < 3 else 0,
+                    extras=0,
+                    total_runs=4 if idx < 3 else 0,
+                    is_legal=True,
+                )
+            )
+        m.current_innings = 2
+        m.batting_team = "Harbor Strikers"
+        m.bowling_team = "Emerald XI"
+        m.target = 25
+        db.commit()
+
+    r2 = client.post(
+        "/api/matches/demo/ask",
+        json={"question": "What is the current run rate?"},
+        headers=alice_hdr,
+    )
+    assert r2.status_code == 200
+    ans = r2.json()["answer"]
+    assert "Harbor Strikers" in ans
+    assert "8.00" in ans
+    assert "Emerald XI finished innings 1" in ans
+    assert "24.00" in ans
+

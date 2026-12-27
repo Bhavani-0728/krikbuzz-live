@@ -426,6 +426,15 @@ def generate_and_persist_next_ball(
             "overs": format_overs(new_legal_balls),
             "innings": ball_innings,
         }
+        if starting_fresh_cycle:
+            payload["_cycle_event"] = {
+                "type": "match_reset",
+                "match_id": match_id,
+                "cycle": cycle,
+                "cycle_start_seq": cycle_start_seq,
+                "current_innings": 1,
+                "status": MatchStatus.LIVE.value,
+            }
         if scored_event is not None:
             payload["_scored_event"] = scored_event
         db.commit()
@@ -492,8 +501,11 @@ class MatchSimulatorManager:
             match_id,
         )
         if payload is not None:
+            cycle_event = payload.pop("_cycle_event", None)
             scored_event = payload.pop("_scored_event", None)
             score_context = payload.pop("_score_context", None)
+            if cycle_event is not None:
+                await self._hub.publish(match_id, cycle_event)
             await self._hub.publish(match_id, payload)
             if scored_event is not None:
                 await self._hub.publish(match_id, scored_event)

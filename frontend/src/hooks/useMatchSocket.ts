@@ -75,8 +75,20 @@ export function useMatchSocket(matchId = "demo"): UseMatchSocketResult {
     setReplaying(true);
     setStatus("RECONNECTING");
 
+    const refreshMatchMetadata = async () => {
+      try {
+        const matchesRes = await fetchMatches();
+        if (cancelled) return;
+        const found = matchesRes.matches.find((m) => m.id === matchId) ?? null;
+        if (found) setMatch(found);
+      } catch {
+        // Keep current match metadata on transient failure
+      }
+    };
+
     const appendBalls = (incoming: BallEvent[]) => {
       const fresh: BallEvent[] = [];
+      let sawInningsRollover = false;
       for (const ball of incoming) {
         if (typeof ball.seq !== "number") continue;
         if (seenSeqsRef.current.has(ball.seq)) continue;
@@ -89,11 +101,19 @@ export function useMatchSocket(matchId = "demo"): UseMatchSocketResult {
       if (fresh.length === 0) return;
 
       setBalls((prev) => {
+        const lastPrev = prev.length > 0 ? prev[prev.length - 1] : null;
+        if (lastPrev && lastPrev.innings === 2 && fresh[0].innings === 1) {
+          sawInningsRollover = true;
+        }
         const merged = [...prev, ...fresh];
         merged.sort((a, b) => a.seq - b.seq);
         return merged;
       });
       setLastSeq(lastSeqRef.current);
+
+      if (sawInningsRollover) {
+        void refreshMatchMetadata();
+      }
     };
 
     const appendChatMessages = (incoming: ChatMessage[]) => {
@@ -136,6 +156,29 @@ export function useMatchSocket(matchId = "demo"): UseMatchSocketResult {
           const data = JSON.parse(event.data) as WsMessage;
           if (data.type === "ball" && typeof data.seq === "number") {
             appendBalls([data as unknown as BallEvent]);
+          } else if (data.type === "match_reset") {
+            const nextCycle = typeof data.cycle === "number" ? data.cycle : undefined;
+            const nextStartSeq =
+              typeof data.cycle_start_seq === "number" ? data.cycle_start_seq : undefined;
+            const nextStatus = typeof data.status === "string" ? data.status : "LIVE";
+            setMatch((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    status: nextStatus,
+                    current_innings: 1,
+                    target: null,
+                    batting_team: prev.team_a,
+                    bowling_team: prev.team_b,
+                    metadata: {
+                      ...prev.metadata,
+                      ...(nextCycle !== undefined ? { cycle: nextCycle } : {}),
+                      ...(nextStartSeq !== undefined ? { cycle_start_seq: nextStartSeq } : {}),
+                    },
+                  }
+                : prev,
+            );
+            void refreshMatchMetadata();
           } else if (
             data.type === "commentary" &&
             typeof data.seq === "number" &&
