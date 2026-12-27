@@ -35,6 +35,12 @@ class Settings(BaseSettings):
     gemini_model: str = "gemini-3.5-flash-lite"
     gemini_moderation_model: str = "gemini-3.5-flash-lite"
 
+    # AI commentary batching & 429 exponential backoff
+    gemini_commentary_batch_size: int = 6
+    gemini_commentary_max_wait_seconds: float = 15.0
+    gemini_commentary_backoff_base_seconds: float = 15.0
+    gemini_commentary_backoff_max_seconds: float = 300.0
+
     @field_validator("api_prefix")
     @classmethod
     def validate_api_prefix(cls, value: str) -> str:

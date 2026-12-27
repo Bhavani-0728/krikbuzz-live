@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.database import SessionLocal
 from app.models.ball import Ball
 from app.models.match import Match, MatchStatus
-from app.services.ai_commentary import generate_and_publish_commentary
+from app.services.ai_commentary import CommentaryBatcher
 from app.services.event_hub import MatchEventHub, event_hub
 from app.services.predictions import score_completed_over
 from app.services.scoring import ball_to_payload, format_overs, is_delivery_legal
@@ -452,7 +452,10 @@ class MatchSimulatorManager:
         self._session_factory = session_factory
         self._hub = hub
         self._tasks: dict[str, asyncio.Task[None]] = {}
-        self._commentary_tasks: set[asyncio.Task[Any]] = set()
+        self._commentary_batcher = CommentaryBatcher(
+            session_factory=session_factory,
+            hub=hub,
+        )
         self._lock = asyncio.Lock()
 
     def is_running(self, match_id: str) -> bool:
@@ -464,30 +467,8 @@ class MatchSimulatorManager:
         ball_payload: dict[str, Any],
         score_context: dict[str, Any] | None,
     ) -> None:
-        """Launch non-blocking AI commentary generation without delaying ball delivery."""
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-
-        async def _safe_run() -> None:
-            try:
-                await generate_and_publish_commentary(
-                    session_factory=self._session_factory,
-                    hub=self._hub,
-                    ball_payload=ball_payload,
-                    score_context=score_context,
-                )
-            except Exception:
-                logger.exception(
-                    "Unhandled error in async commentary task for match='%s' seq=%s",
-                    ball_payload.get("match_id"),
-                    ball_payload.get("seq"),
-                )
-
-        task = loop.create_task(_safe_run())
-        self._commentary_tasks.add(task)
-        task.add_done_callback(self._commentary_tasks.discard)
+        """Enqueue a persisted ball for non-blocking batched AI commentary."""
+        self._commentary_batcher.enqueue(ball_payload, score_context)
 
     async def step_once(self, match_id: str) -> dict[str, Any] | None:
         """Persist exactly one delivery and broadcast it (plus any scored-over event).
@@ -543,7 +524,7 @@ class MatchSimulatorManager:
         return True
 
     async def stop_all(self) -> None:
-        """Gracefully cancel all active simulator loops on server shutdown."""
+        """Gracefully cancel all active simulator loops and commentary timers on server shutdown."""
         async with self._lock:
             tasks = list(self._tasks.values())
             self._tasks.clear()
@@ -554,6 +535,7 @@ class MatchSimulatorManager:
                 await task
             except asyncio.CancelledError:
                 pass
+        await self._commentary_batcher.shutdown(flush_pending=False)
 
     async def _run_loop(self, match_id: str, interval_seconds: float) -> None:
         logger.info(
