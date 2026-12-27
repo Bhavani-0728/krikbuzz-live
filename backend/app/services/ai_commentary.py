@@ -115,11 +115,14 @@ async def call_gemini_commentary(
                 )
                 return None
             return cleaned
-    except Exception:
+    except Exception as exc:
+        status_code = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else None
         logger.warning(
-            "AI commentary generation failed for match='%s' seq=%s; keeping fallback commentary.",
+            "AI commentary generation failed for match='%s' seq=%s exception=%s status_code=%s; keeping fallback commentary.",
             ball_payload.get("match_id"),
             ball_payload.get("seq"),
+            type(exc).__name__,
+            status_code,
         )
         return None
 
