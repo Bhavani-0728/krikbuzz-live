@@ -23,9 +23,10 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.core.database import SessionLocal
 from app.models.ball import Ball
 from app.models.match import Match, MatchStatus
+from app.services.ai_commentary import generate_and_publish_commentary
 from app.services.event_hub import MatchEventHub, event_hub
 from app.services.predictions import score_completed_over
-from app.services.scoring import ball_to_payload, is_delivery_legal
+from app.services.scoring import ball_to_payload, format_overs, is_delivery_legal
 
 logger = logging.getLogger(__name__)
 
@@ -419,6 +420,12 @@ def generate_and_persist_next_ball(
             )
 
         payload = ball_to_payload(ball)
+        payload["_score_context"] = {
+            "runs": new_total_runs,
+            "wickets": new_wickets,
+            "overs": format_overs(new_legal_balls),
+            "innings": ball_innings,
+        }
         if scored_event is not None:
             payload["_scored_event"] = scored_event
         db.commit()
@@ -436,14 +443,49 @@ class MatchSimulatorManager:
         self._session_factory = session_factory
         self._hub = hub
         self._tasks: dict[str, asyncio.Task[None]] = {}
+        self._commentary_tasks: set[asyncio.Task[Any]] = set()
         self._lock = asyncio.Lock()
 
     def is_running(self, match_id: str) -> bool:
         task = self._tasks.get(match_id)
         return task is not None and not task.done()
 
+    def _schedule_commentary(
+        self,
+        ball_payload: dict[str, Any],
+        score_context: dict[str, Any] | None,
+    ) -> None:
+        """Launch non-blocking AI commentary generation without delaying ball delivery."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+
+        async def _safe_run() -> None:
+            try:
+                await generate_and_publish_commentary(
+                    session_factory=self._session_factory,
+                    hub=self._hub,
+                    ball_payload=ball_payload,
+                    score_context=score_context,
+                )
+            except Exception:
+                logger.exception(
+                    "Unhandled error in async commentary task for match='%s' seq=%s",
+                    ball_payload.get("match_id"),
+                    ball_payload.get("seq"),
+                )
+
+        task = loop.create_task(_safe_run())
+        self._commentary_tasks.add(task)
+        task.add_done_callback(self._commentary_tasks.discard)
+
     async def step_once(self, match_id: str) -> dict[str, Any] | None:
-        """Persist exactly one delivery and broadcast it (plus any scored-over event)."""
+        """Persist exactly one delivery and broadcast it (plus any scored-over event).
+
+        AI commentary is triggered asynchronously *after* commit and broadcast so it
+        never delays ball delivery or interrupts the simulator.
+        """
         payload = await asyncio.to_thread(
             generate_and_persist_next_ball,
             self._session_factory,
@@ -451,9 +493,11 @@ class MatchSimulatorManager:
         )
         if payload is not None:
             scored_event = payload.pop("_scored_event", None)
+            score_context = payload.pop("_score_context", None)
             await self._hub.publish(match_id, payload)
             if scored_event is not None:
                 await self._hub.publish(match_id, scored_event)
+            self._schedule_commentary(dict(payload), score_context)
         return payload
 
     async def start(self, match_id: str, interval_seconds: float = 2.5) -> bool:

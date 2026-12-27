@@ -134,10 +134,15 @@ export function MatchCentrePage() {
                         {shortBallLabel(ball)}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm text-ink leading-snug">
-                          {ball.commentary ??
-                            `${ball.bowler} to ${ball.batter}, ${ball.total_runs} run(s).`}
-                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <p className="text-sm text-ink leading-snug">
+                            {ball.commentary ??
+                              `${ball.bowler} to ${ball.batter}, ${ball.total_runs} run(s).`}
+                          </p>
+                          {ball.commentary_source === "ai" ? (
+                            <Badge variant="green">AI</Badge>
+                          ) : null}
+                        </div>
                         <p className="mt-1 text-[11px] text-ink-muted tabular-nums">
                           Inn {ball.innings} · {ball.bowler} to {ball.batter} · seq #{ball.seq}
                         </p>

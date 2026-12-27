@@ -136,6 +136,22 @@ export function useMatchSocket(matchId = "demo"): UseMatchSocketResult {
           const data = JSON.parse(event.data) as WsMessage;
           if (data.type === "ball" && typeof data.seq === "number") {
             appendBalls([data as unknown as BallEvent]);
+          } else if (
+            data.type === "commentary" &&
+            typeof data.seq === "number" &&
+            typeof data.commentary === "string"
+          ) {
+            const targetSeq = data.seq;
+            const nextCommentary = data.commentary;
+            const nextSource =
+              typeof data.commentary_source === "string" ? data.commentary_source : "ai";
+            setBalls((prev) =>
+              prev.map((ball) =>
+                ball.seq === targetSeq
+                  ? { ...ball, commentary: nextCommentary, commentary_source: nextSource }
+                  : ball,
+              ),
+            );
           } else if (data.type === "chat" && typeof data.id === "number") {
             appendChatMessages([data as unknown as ChatMessage]);
           } else if (data.type === "predictions_scored") {

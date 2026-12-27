@@ -238,6 +238,10 @@ export function fetchChatHistory(matchId: string, limit = 50): Promise<ChatHisto
   );
 }
 
+export interface AskResponse {
+  answer: string;
+}
+
 export function postChatMessage(
   matchId: string,
   text: string,
@@ -246,6 +250,18 @@ export function postChatMessage(
   return apiPost<ChatMessage>(
     `/matches/${encodeURIComponent(matchId)}/chat`,
     { text },
+    token,
+  );
+}
+
+export function askMatchQuestion(
+  matchId: string,
+  question: string,
+  token: string,
+): Promise<AskResponse> {
+  return apiPost<AskResponse>(
+    `/matches/${encodeURIComponent(matchId)}/ask`,
+    { question },
     token,
   );
 }
